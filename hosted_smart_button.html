@@ -1,0 +1,28 @@
+<!-- hosted_smart_button.html -->
+<button id="btnHostedPrint">Yazdır (Hosted)</button>
+<script>
+async function hostedPrint(){
+  // 1) Hosted sitede gerçek yazdırma yerine dry test
+  try{
+    const r = await fetch('Print_dry.php');
+    const j = await r.json();
+    if (j.ok){ alert('Sunucu tarafı OK (dry). Yazıcıya gönderme aşaması: Yerel veya Android RawBT.'); }
+    else { alert('Dry hata: '+(j.error||'?')); return; }
+  }catch(e){ alert('Dry erişim hatası'); return; }
+
+  // 2) Android RawBT yedeği (payload başka uçtan da gelebilir)
+  try{
+    const r2 = await fetch('api/escpos_payload.php?order_id=123');
+    const j2 = await r2.json();
+    // Android ise RawBT
+    if (/android/i.test(navigator.userAgent)){
+      window.location.href = 'rawbt:' + j2.b64;
+      return;
+    }
+    alert('Android değilse: Bu siteden ağ yazdırma mümkün olmayabilir. Yerel sunucu veya QZ Tray kullanın.');
+  }catch(e){
+    alert('Payload alınamadı');
+  }
+}
+document.getElementById('btnHostedPrint').addEventListener('click', hostedPrint);
+</script>

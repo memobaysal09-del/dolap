@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Yerel Print İstemcisi</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; }
+        .status { padding: 10px; margin: 10px 0; border-radius: 5px; }
+        .success { background: #d4edda; color: #155724; }
+        .error { background: #f8d7da; color: #721c24; }
+        .info { background: #d1ecf1; color: #0c5460; }
+        .order-item { border: 1px solid #ddd; padding: 15px; margin: 10px 0; border-radius: 5px; }
+        button { padding: 10px 20px; margin: 5px; cursor: pointer; }
+        .print-btn { background: #28a745; color: white; border: none; border-radius: 3px; }
+        .skip-btn { background: #6c757d; color: white; border: none; border-radius: 3px; }
+    </style>
+</head>
+<body>
+    <h1>🖨️ Yerel Print İstemcisi</h1>
+    
+    <div class="status info">
+        <strong>Durum:</strong> <span id="connectionStatus">Bağlantı kontrol ediliyor...</span>
+    </div>
+    
+    <div>
+        <label>Sanal Sunucu URL:</label>
+        <input type="text" id="serverUrl" value="http://localhost/your-project" style="width: 300px;">
+        <button onclick="updateServerUrl()">Güncelle</button>
+        <!-- Added test API connection button -->
+        <button onclick="testApiConnection()" style="background: #17a2b8; color: white; border: none; border-radius: 3px;">API Test</button>
+    </div>
+    
+    <div>
+        <label>Yazıcı IP:</label>
+        <input type="text" id="printerIp" value="192.168.1.100" style="width: 150px;">
+        <label>Port:</label>
+        <input type="number" id="printerPort" value="9100" style="width: 80px;">
+        <button onclick="testPrinter()">Test Et</button>
+    </div>
+    
+    <div>
+        <button class="print-btn" onclick="checkQueue()">Kuyruğu Kontrol Et</button>
+        <button onclick="toggleAutoCheck()" id="autoCheckBtn">Otomatik Kontrol: KAPALI</button>
+    </div>
+    
+    <div id="orderQueue"></div>
+
+    <script>
+        let serverUrl = 'http://localhost/your-project';
+        let autoCheckInterval = null;
+        let isAutoChecking = false;
+
+        // Sayfa yüklendiğinde
+        document.addEventListener('DOMContentLoaded', function() {
+            checkQueue();
+        });
+
+        function updateServerUrl() {
+            serverUrl = document.getElementById('serverUrl').value;
+            showStatus('Sunucu URL güncellendi: ' + serverUrl, 'info');
+        }
+
+        function showStatus(message, type = 'info') {
+            const statusEl = document.getElementById('connectionStatus');
+            statusEl.textContent = message;
+            statusEl.parentElement.className = 'status ' + type;
+        }
+
+        async function testApiConnection() {
+            try {
+                showStatus('API bağlantısı test ediliyor...', 'info');
+                
+                const response = await fetch(serverUrl + '/api/get-print-queue.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'test_connection' })
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    showStatus(`API bağlantısı başarılı! Sunucu zamanı: ${data.server_time}`, 'success');
+                } else {
+                    showStatus('API hatası: ' + data.error, 'error');
+                }
+            } catch (error) {
+                showStatus('API bağlantı hatası: ' + error.message, 'error');
+                console.error('API Test Error:', error);
+            }
+        }
+
+        async function checkQueue() {
+            try {
+                showStatus('Kuyruk kontrol ediliyor...', 'info');
+                
+                const response = await fetch(serverUrl + '/api/get-print-queue.php', {
+                    method: 'GET',
+                    headers: { 'Accept': 'application/json' }
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    displayOrders(data.orders);
+                    showStatus(`${data.count || 0} sipariş kuyruğa alınmış`, 'success');
+                } else {
+                    showStatus('Kuyruk alınırken hata: ' + data.error, 'error');
+                    console.error('Queue Error:', data);
+                }
+            } catch (error) {
+                showStatus('Bağlantı hatası: ' + error.message, 'error');
+                console.error('Connection Error:', error);
+                
+                if (error.message.includes('ERR_CONNECTION_REFUSED')) {
+                    showStatus('Bağlantı reddedildi. Sunucu URL\'sini kontrol edin ve sunucunun çalıştığından emin olun.', 'error');
+                }
+            }
+        }
+
+        function displayOrders(orders) {
+            const queueEl = document.getElementById('orderQueue');
+            
+            if (orders.length === 0) {
+                queueEl.innerHTML = '<div class="status info">Yazdırılacak sipariş yok</div>';
+                return;
+            }
+            
+            queueEl.innerHTML = orders.map(order => `
+                <div class="order-item">
+                    <h3>Sipariş #${order.order_data.order_id || order.id}</h3>
+                    <p><strong>Masa:</strong> ${order.order_data.table_id || 'Belirtilmemiş'}</p>
+                    <p><strong>Tarih:</strong> ${order.created_at}</p>
+                    <p><strong>Toplam:</strong> ${order.order_data.total || '0.00'}₺</p>
+                    <div>
+                        <button class="print-btn" onclick="printOrder(${order.id}, ${JSON.stringify(order.order_data).replace(/"/g, '&quot;')})">
+                            🖨️ Yazdır
+                        </button>
+                        <button class="skip-btn" onclick="markPrinted(${order.id})">
+                            ✓ Yazdırıldı Olarak İşaretle
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        async function printOrder(queueId, orderData) {
+            try {
+                const printerIp = document.getElementById('printerIp').value;
+                const printerPort = document.getElementById('printerPort').value;
+                
+                // Print.php'ye gönder (yerel sunucuda çalışıyor olmalı)
+                const printResponse = await fetch('http://localhost/Print.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'print_order',
+                        printer_ip: printerIp,
+                        printer_port: parseInt(printerPort),
+                        ...orderData
+                    })
+                });
+                
+                const printResult = await printResponse.json();
+                
+                if (printResult.success) {
+                    await markPrinted(queueId);
+                    showStatus('Sipariş başarıyla yazdırıldı!', 'success');
+                } else {
+                    showStatus('Yazdırma hatası: ' + printResult.error, 'error');
+                }
+                
+            } catch (error) {
+                showStatus('Print hatası: ' + error.message, 'error');
+            }
+        }
+
+        async function markPrinted(queueId) {
+            try {
+                const response = await fetch(serverUrl + '/api/get-print-queue.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'mark_printed',
+                        order_id: queueId
+                    })
+                });
+                
+                const result = await response.json();
+                if (result.success) {
+                    checkQueue(); // Kuyruğu yenile
+                }
+            } catch (error) {
+                showStatus('İşaretleme hatası: ' + error.message, 'error');
+            }
+        }
+
+        async function testPrinter() {
+            try {
+                const printerIp = document.getElementById('printerIp').value;
+                const printerPort = document.getElementById('printerPort').value;
+                
+                const response = await fetch('http://localhost/Print.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'test_connection',
+                        printer_ip: printerIp,
+                        printer_port: parseInt(printerPort)
+                    })
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    showStatus('Yazıcı bağlantısı başarılı! ' + result.message, 'success');
+                } else {
+                    showStatus('Yazıcı bağlantı hatası: ' + result.error, 'error');
+                }
+                
+            } catch (error) {
+                showStatus('Test hatası: ' + error.message, 'error');
+            }
+        }
+
+        function toggleAutoCheck() {
+            const btn = document.getElementById('autoCheckBtn');
+            
+            if (isAutoChecking) {
+                clearInterval(autoCheckInterval);
+                isAutoChecking = false;
+                btn.textContent = 'Otomatik Kontrol: KAPALI';
+                btn.style.background = '#6c757d';
+            } else {
+                autoCheckInterval = setInterval(checkQueue, 10000); // 10 saniyede bir
+                isAutoChecking = true;
+                btn.textContent = 'Otomatik Kontrol: AÇIK';
+                btn.style.background = '#28a745';
+            }
+        }
+    </script>
+</body>
+</html>
